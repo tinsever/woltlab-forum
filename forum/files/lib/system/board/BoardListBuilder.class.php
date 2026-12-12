@@ -13,10 +13,8 @@ use wcf\data\user\group\UserGroup;
 use wcf\system\cache\runtime\UserProfileRuntimeCache;
 use wcf\system\database\util\PreparedStatementConditionBuilder;
 use wcf\system\language\LanguageFactory;
-use wcf\system\user\storage\UserStorageHandler;
 use wcf\system\visitTracker\VisitTracker;
 use wcf\system\WCF;
-use wcf\util\JSON;
 
 /**
  * Builds the board hierarchy for display, including cumulated counters,
@@ -26,6 +24,14 @@ use wcf\util\JSON;
  */
 final class BoardListBuilder
 {
+    /**
+     * Share counts within this request only. The visit cutoff advances with
+     * time, and concurrent requests can persist an outdated count after a read.
+     *
+     * @var array<int, array<int, int>> user ID => board ID => count
+     */
+    private static array $unreadThreadCounts = [];
+
     private BoardNodeTree $tree;
 
     public function __construct(int $parentID = 0, int $maxDepth = -1)
@@ -230,9 +236,8 @@ final class BoardListBuilder
             return [];
         }
 
-        $data = UserStorageHandler::getInstance()->getField('forumUnreadThreads');
-        if ($data !== null) {
-            return JSON::decode($data);
+        if (isset(self::$unreadThreadCounts[$userID])) {
+            return self::$unreadThreadCounts[$userID];
         }
 
         $boardIDs = BoardPermissionHandler::getInstance()->getAccessibleBoardIDs();
@@ -300,9 +305,12 @@ final class BoardListBuilder
             $counts = \array_map('intval', $statement->fetchMap('boardID', 'threads'));
         }
 
-        UserStorageHandler::getInstance()->update($userID, 'forumUnreadThreads', JSON::encode($counts));
+        return self::$unreadThreadCounts[$userID] = $counts;
+    }
 
-        return $counts;
+    public static function resetUnreadThreadCounts(): void
+    {
+        self::$unreadThreadCounts = [];
     }
 
     /**

@@ -766,7 +766,7 @@ class ThreadAction extends AbstractDatabaseObjectAction implements IVisitableObj
             VisitTracker::getInstance()->trackObjectVisit(ThreadVisitHandler::THREAD_OBJECT_TYPE, $thread->threadID, $visitTime);
         }
 
-        UserStorageHandler::getInstance()->reset([WCF::getUser()->userID], 'forumUnreadThreads');
+        ThreadEditor::resetUnreadCounters();
 
         // confirm notifications about the read threads
         $threadIDs = \array_keys($this->getObjects());
@@ -809,6 +809,6 @@ class ThreadAction extends AbstractDatabaseObjectAction implements IVisitableObj
         }
 
         ThreadVisitHandler::getInstance()->reset();
-        UserStorageHandler::getInstance()->reset([WCF::getUser()->userID], 'forumUnreadThreads');
+        ThreadEditor::resetUnreadCounters();
     }
 }

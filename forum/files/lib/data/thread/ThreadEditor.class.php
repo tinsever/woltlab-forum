@@ -3,8 +3,8 @@
 namespace forum\data\thread;
 
 use forum\data\post\Post;
+use forum\system\board\BoardListBuilder;
 use wcf\data\DatabaseObjectEditor;
-use wcf\system\user\storage\UserStorageHandler;
 use wcf\system\WCF;
 
 /**
@@ -128,10 +128,10 @@ class ThreadEditor extends DatabaseObjectEditor
     }
 
     /**
-     * Resets the cached unread thread counters of all users.
+     * Resets the cached unread thread counters for this request.
      */
     public static function resetUnreadCounters(): void
     {
-        UserStorageHandler::getInstance()->resetAll('forumUnreadThreads');
+        BoardListBuilder::resetUnreadThreadCounts();
     }
 }

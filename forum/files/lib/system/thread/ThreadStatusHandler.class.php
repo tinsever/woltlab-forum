@@ -2,6 +2,7 @@
 
 namespace forum\system\thread;
 
+use forum\system\board\BoardListBuilder;
 use wcf\system\database\util\PreparedStatementConditionBuilder;
 use wcf\system\user\storage\UserStorageHandler;
 use wcf\system\WCF;
@@ -44,7 +45,7 @@ final class ThreadStatusHandler
         }
 
         UserStorageHandler::getInstance()->reset([$userID], 'forumWatchedThreads');
-        UserStorageHandler::getInstance()->reset([$userID], 'forumUnreadThreads');
+        BoardListBuilder::resetUnreadThreadCounts();
     }
 
     /**

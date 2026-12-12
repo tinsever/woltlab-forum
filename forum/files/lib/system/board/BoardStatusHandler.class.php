@@ -125,7 +125,6 @@ final class BoardStatusHandler extends SingletonFactory
         }
 
         UserStorageHandler::getInstance()->reset([$userID], 'forumBoardStatus');
-        UserStorageHandler::getInstance()->reset([$userID], 'forumUnreadThreads');
 
         if ($userID === WCF::getUser()->userID && self::isInitialized()) {
             $handler = self::getInstance();
