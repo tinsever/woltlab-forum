@@ -44,7 +44,6 @@ use wcf\system\user\activity\event\UserActivityEventHandler;
 use wcf\system\user\activity\point\UserActivityPointHandler;
 use wcf\system\reaction\ReactionHandler;
 use wcf\system\user\notification\UserNotificationHandler;
-use wcf\system\visitTracker\VisitTracker;
 use wcf\system\WCF;
 use wcf\util\StringUtil;
 use wcf\util\UserUtil;
@@ -89,6 +88,9 @@ class PostAction extends AbstractDatabaseObjectAction implements
      */
     public bool $mergedIntoPreviousPost = false;
 
+    // A copy retains the original author, who did not submit a new reply.
+    private bool $isCopy = false;
+
     /**
      * @inheritDoc
      */
@@ -113,22 +115,48 @@ class PostAction extends AbstractDatabaseObjectAction implements
 
         $thread = $this->parameters['thread'] ?? ThreadRuntimeCache::getInstance()->getObject($data['threadID']);
 
-        $previousPost = $this->getMergeablePreviousPost($thread);
-        if ($previousPost !== null) {
-            unset($data);
-
-            return $this->appendToPost($previousPost);
-        }
-
         if (!isset($data['isDisabled'])) {
             $data['isDisabled'] = $this->requiresModeration($thread) ? 1 : 0;
         }
+        $isFirstPost = !empty($this->parameters['isFirstPost']);
+        $isVisibleReply = !$isFirstPost && !$data['isDisabled'] && empty($data['isDeleted']);
         unset($data);
 
-        /** @var Post $post */
-        $post = parent::create();
+        // The thread action accounts for the first post. Only visible replies
+        // need to publish their counters together with the INSERT.
+        if (!$isVisibleReply) {
+            $post = parent::create();
+        } else {
+            $editor = new ThreadEditor($thread);
+            $boardEditor = new BoardEditor($thread->getBoard());
+            [$thread, $post] = $editor->withPostLock(
+                function (?Thread $current) use ($editor, $boardEditor): array {
+                    if ($current === null || $current->boardID !== $boardEditor->boardID) {
+                        throw new UserInputException('objectID');
+                    }
+
+                    $previousPost = $this->getMergeablePreviousPost($current);
+                    if ($previousPost !== null) {
+                        // Keep the post locked until the combined message is saved.
+                        // Otherwise a parallel append can overwrite this reply.
+                        return [$current, $this->appendToPost($previousPost)];
+                    }
+
+                    $post = parent::create();
+                    $editor->addPost($post);
+                    $boardEditor->updateCounters(['posts' => 1]);
+                    $boardEditor->updateLastPost();
+
+                    return [$current, $post];
+                },
+                lockBoardForUpdate: true,
+            );
+
+            if ($this->mergedIntoPreviousPost) {
+                return $post;
+            }
+        }
         $postEditor = new PostEditor($post);
-        $isFirstPost = !empty($this->parameters['isFirstPost']);
 
         if (isset($this->parameters['attachmentHandler'])) {
             $this->parameters['attachmentHandler']->updateObjectID($post->postID);
@@ -155,7 +183,6 @@ class PostAction extends AbstractDatabaseObjectAction implements
         MessageQuoteManager::getInstance()->removeMarkedQuotes();
 
         $post = new Post($post->postID);
-        $board = BoardCache::getInstance()->getBoard($thread->boardID);
 
         SearchIndexManager::getInstance()->set(
             Post::OBJECT_TYPE,
@@ -172,15 +199,7 @@ class PostAction extends AbstractDatabaseObjectAction implements
             if (!$isFirstPost) {
                 ModerationQueueActivationManager::getInstance()->addModeratedContent(Post::OBJECT_TYPE, $post->postID);
             }
-        } elseif (!$isFirstPost) {
-            // the thread action takes care of the first post
-            $threadEditor = new ThreadEditor($thread);
-            $threadEditor->addPost($post);
-
-            $boardEditor = new BoardEditor($board);
-            $boardEditor->updateCounters(['posts' => 1]);
-            $boardEditor->updateLastPost();
-
+        } elseif (!$isFirstPost && !$post->isDeleted) {
             self::addPostCounters([$post]);
 
             if ($post->userID) {
@@ -196,13 +215,8 @@ class PostAction extends AbstractDatabaseObjectAction implements
             PostNotificationHandler::getInstance()->firePostCreated($post, $thread, $this->parameters['htmlInputProcessor'] ?? null);
         }
 
-        if ($post->userID) {
-            VisitTracker::getInstance()->trackObjectVisitByUserIDs(
-                ThreadVisitHandler::THREAD_OBJECT_TYPE,
-                $thread->threadID,
-                [$post->userID],
-                $post->time
-            );
+        if ($post->userID && !$this->isCopy) {
+            ThreadVisitHandler::getInstance()->trackThreadVisits([$thread->threadID], $post->userID, $post->time);
 
             if (!empty($this->parameters['subscribeThread']) && !$thread->isLink()) {
                 ThreadStatusHandler::saveStatus($thread->threadID, ThreadStatusHandler::STATUS_WATCHING, true, $post->userID);
@@ -219,7 +233,7 @@ class PostAction extends AbstractDatabaseObjectAction implements
      */
     protected function getMergeablePreviousPost(Thread $thread): ?Post
     {
-        if (!\FORUM_POST_MERGE_DOUBLE_POSTS || !empty($this->parameters['isFirstPost'])) {
+        if ($this->isCopy || !\FORUM_POST_MERGE_DOUBLE_POSTS || !$thread->lastPostID) {
             return null;
         }
 
@@ -227,16 +241,20 @@ class PostAction extends AbstractDatabaseObjectAction implements
         if (!$userID || empty($this->parameters['htmlInputProcessor']) || !empty($this->parameters['pollData']['question'])) {
             return null;
         }
-        if (isset($this->parameters['attachmentHandler']) && \count($this->parameters['attachmentHandler'])) {
-            return null;
-        }
-        if (!$thread->lastPostID) {
+        if (!empty($this->parameters['data']['attachments'])) {
             return null;
         }
 
-        $post = new Post($thread->lastPostID);
+        // Use the same current read as the thread, even inside an older transaction.
+        $sql = "SELECT  *
+                FROM    forum1_post
+                WHERE   postID = ? AND threadID = ?
+                FOR UPDATE";
+        $statement = WCF::getDB()->prepare($sql);
+        $statement->execute([$thread->lastPostID, $thread->threadID]);
+        $post = $statement->fetchSingleObject(Post::class);
         if (
-            !$post->postID
+            $post === null
             || $post->userID != $userID
             || $post->isDeleted
             || $post->isDisabled
@@ -817,11 +835,13 @@ class PostAction extends AbstractDatabaseObjectAction implements
             $htmlInputProcessor = new HtmlInputProcessor();
             $htmlInputProcessor->processIntermediate($post->message);
 
-            (new self([], 'create', [
+            $copy = new self([], 'create', [
                 'data' => $data,
                 'thread' => $targetThread,
                 'htmlInputProcessor' => $htmlInputProcessor,
-            ]))->executeAction();
+            ]);
+            $copy->isCopy = true;
+            $copy->executeAction();
         }
 
         (new ThreadEditor(new Thread($targetThread->threadID)))->rebuild();
