@@ -1,7 +1,7 @@
 # GitHub Actions CI.
 # Every push and pull request: lint on the lowest and highest PHP version WSC 6.2
-# supports, check the generated files, build the packages (forum, account
-# switcher, patched importer).
+# supports, run the regression tests, check the generated files and build
+# the packages (forum, account switcher, patched importer).
 # Tags like v1.0.0-beta.1 also publish a release with all three attached; the
 # tag must match <version> in forum/package.xml ("1.0.0 Beta 1").
 name: ci
@@ -33,9 +33,19 @@ jobs:
       - name: Lint
         run: ./scripts/lint.sh
 
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test forum interactions
+        run: node --test scripts/tests/*.test.cjs
+      - name: Test unread threads and imports on WSC
+        run: ./scripts/check-integration.sh
+
   build:
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [lint, integration]
     permissions:
       contents: write
     steps:
