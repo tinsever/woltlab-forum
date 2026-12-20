@@ -8,11 +8,11 @@ use forum\data\board\BoardNode;
 use forum\data\board\BoardNodeTree;
 use forum\data\thread\Thread;
 use forum\data\thread\ViewableThreadList;
+use forum\system\thread\ThreadVisibility;
 use forum\system\thread\ThreadVisitHandler;
 use wcf\data\user\group\UserGroup;
 use wcf\system\cache\runtime\UserProfileRuntimeCache;
 use wcf\system\database\util\PreparedStatementConditionBuilder;
-use wcf\system\language\LanguageFactory;
 use wcf\system\visitTracker\VisitTracker;
 use wcf\system\WCF;
 
@@ -32,24 +32,23 @@ final class BoardListBuilder
      */
     private static array $unreadThreadCounts = [];
 
-    private BoardNodeTree $tree;
-
-    public function __construct(int $parentID = 0, int $maxDepth = -1)
-    {
-        $this->tree = new BoardNodeTree(
-            $parentID,
-            static fn(Board $board) => $board->isVisible(),
-            $maxDepth
-        );
-    }
+    public function __construct(
+        private readonly int $parentID = 0,
+        private readonly int $maxDepth = -1,
+    ) {}
 
     /**
      * @return BoardNode[]
      */
     public function getNodes(): array
     {
-        $nodes = $this->tree->getNodes();
-        $flat = $this->tree->getFlatList();
+        $tree = new BoardNodeTree(
+            $this->parentID,
+            static fn(Board $board) => $board->isVisible(),
+            $this->maxDepth
+        );
+        $nodes = $tree->getNodes();
+        $flat = $tree->getFlatList();
         if ($flat === []) {
             return $nodes;
         }
@@ -178,28 +177,26 @@ final class BoardListBuilder
             return [];
         }
 
-        $languageCondition = '';
-        $languageParameters = [];
-        if (LanguageFactory::getInstance()->multilingualismEnabled() && WCF::getUser()->getLanguageIDs() !== []) {
-            $languageIDs = WCF::getUser()->getLanguageIDs();
-            $languageCondition = 'AND (languageID IN (?' . \str_repeat(', ?', \count($languageIDs) - 1) . ') OR languageID IS NULL)';
-            $languageParameters = $languageIDs;
-        }
+        // Filter ignored threads before the per-board limit. Loading explicit IDs skips list conditions.
+        $threadList = new ViewableThreadList(applyVisibility: false);
+        $conditions = $threadList->getConditionBuilder();
+        $conditions->add('thread.isDeleted = ?', [0]);
+        $conditions->add('thread.isDisabled = ?', [0]);
+        $conditions->add('thread.movedThreadID IS NULL');
+        ThreadVisibility::addLanguageCondition($conditions);
 
-        $sql = "SELECT      threadID
-                FROM        forum1_thread
-                WHERE       boardID = ?
-                        AND isDeleted = ?
-                        AND isDisabled = ?
-                        AND movedThreadID IS NULL
-                        {$languageCondition}
-                ORDER BY    lastPostTime DESC";
+        $sql = "SELECT      thread.threadID
+                FROM        forum1_thread thread
+                " . $conditions . "
+                        AND thread.boardID = ?
+                ORDER BY    thread.lastPostTime DESC";
         $statement = WCF::getDB()->prepare($sql, $limit);
+        $parameters = $conditions->getParameters();
 
         $threadIDsByBoard = [];
         $threadIDs = [];
         foreach ($boardIDs as $boardID) {
-            $statement->execute([$boardID, 0, 0, ...$languageParameters]);
+            $statement->execute([...$parameters, $boardID]);
             $threadIDsByBoard[$boardID] = \array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
             $threadIDs = \array_merge($threadIDs, $threadIDsByBoard[$boardID]);
         }
@@ -207,7 +204,6 @@ final class BoardListBuilder
             return [];
         }
 
-        $threadList = new ViewableThreadList(null, false, false, false);
         $threadList->setObjectIDs($threadIDs);
         $threadList->readObjects();
         $threads = $threadList->getObjects();
@@ -273,12 +269,7 @@ final class BoardListBuilder
                 $conditions->add('(thread.boardID NOT IN (?) OR thread.userID = ?)', [$privateBoardIDs, $userID]);
             }
 
-            if (LanguageFactory::getInstance()->multilingualismEnabled() && WCF::getUser()->getLanguageIDs() !== []) {
-                $conditions->add(
-                    '(thread.languageID IN (?) OR thread.languageID IS NULL)',
-                    [WCF::getUser()->getLanguageIDs()]
-                );
-            }
+            ThreadVisibility::addLanguageCondition($conditions);
 
             $sql = "SELECT      thread.boardID, COUNT(*) AS threads
                     FROM        forum1_thread thread

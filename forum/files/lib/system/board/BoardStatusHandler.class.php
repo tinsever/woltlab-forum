@@ -4,9 +4,7 @@ namespace forum\system\board;
 
 use wcf\system\database\util\PreparedStatementConditionBuilder;
 use wcf\system\SingletonFactory;
-use wcf\system\user\storage\UserStorageHandler;
 use wcf\system\WCF;
-use wcf\util\JSON;
 
 /**
  * Manages the subscription and ignore status of boards for users.
@@ -20,22 +18,24 @@ final class BoardStatusHandler extends SingletonFactory
     public const STATUS_IGNORING = 'ignoring';
 
     /**
-     * @var array<int, array{status: string, enableNotification: int}>
+     * Keep each user's statuses in this request only. An earlier request can
+     * finish after saveStatus() and put stale ignores back into user storage.
+     *
+     * @var array<int, array<int, array{status: string, enableNotification: int}>>
      */
-    private array $status;
+    private array $statusByUser = [];
 
-    #[\Override]
-    protected function init()
+    /**
+     * @return array<int, array{status: string, enableNotification: int}>
+     */
+    private function getStatuses(): array
     {
-        $this->status = [];
-
         $userID = WCF::getUser()->userID;
         if (!$userID) {
-            return;
+            return [];
         }
 
-        $data = UserStorageHandler::getInstance()->getField('forumBoardStatus');
-        if ($data === null) {
+        if (!isset($this->statusByUser[$userID])) {
             $sql = "SELECT  boardID, status, enableNotification
                     FROM    forum1_board_user_status
                     WHERE   userID = ?";
@@ -48,17 +48,15 @@ final class BoardStatusHandler extends SingletonFactory
                     'enableNotification' => \intval($row['enableNotification']),
                 ];
             }
-
-            UserStorageHandler::getInstance()->update($userID, 'forumBoardStatus', JSON::encode($status));
-            $this->status = $status;
-        } else {
-            $this->status = JSON::decode($data);
+            $this->statusByUser[$userID] = $status;
         }
+
+        return $this->statusByUser[$userID];
     }
 
     public function getStatus(int $boardID): ?string
     {
-        return $this->status[$boardID]['status'] ?? null;
+        return $this->getStatuses()[$boardID]['status'] ?? null;
     }
 
     public function isSubscribed(int $boardID): bool
@@ -73,7 +71,7 @@ final class BoardStatusHandler extends SingletonFactory
 
     public function hasNotification(int $boardID): bool
     {
-        return $this->isSubscribed($boardID) && !empty($this->status[$boardID]['enableNotification']);
+        return $this->isSubscribed($boardID) && !empty($this->getStatuses()[$boardID]['enableNotification']);
     }
 
     /**
@@ -82,7 +80,7 @@ final class BoardStatusHandler extends SingletonFactory
     public function getIgnoredBoardIDs(): array
     {
         return \array_keys(\array_filter(
-            $this->status,
+            $this->getStatuses(),
             static fn($status) => $status['status'] === self::STATUS_IGNORING
         ));
     }
@@ -93,7 +91,7 @@ final class BoardStatusHandler extends SingletonFactory
     public function getSubscribedBoardIDs(): array
     {
         return \array_keys(\array_filter(
-            $this->status,
+            $this->getStatuses(),
             static fn($status) => $status['status'] === self::STATUS_WATCHING
         ));
     }
@@ -124,19 +122,7 @@ final class BoardStatusHandler extends SingletonFactory
             $statement->execute([$boardID, $userID, $status, $enableNotification ? 1 : 0]);
         }
 
-        UserStorageHandler::getInstance()->reset([$userID], 'forumBoardStatus');
-
-        if ($userID === WCF::getUser()->userID && self::isInitialized()) {
-            $handler = self::getInstance();
-            if ($status === null) {
-                unset($handler->status[$boardID]);
-            } else {
-                $handler->status[$boardID] = [
-                    'status' => $status,
-                    'enableNotification' => $enableNotification ? 1 : 0,
-                ];
-            }
-        }
+        unset(self::getInstance()->statusByUser[$userID]);
     }
 
     /**

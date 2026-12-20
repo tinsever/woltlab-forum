@@ -272,11 +272,13 @@ final class BoardPermissionHandler extends SingletonFactory
     public static function resetCache(): void
     {
         (new BoardAclCache())->rebuild();
+        BoardListBuilder::resetUnreadThreadCounts();
 
         if (self::isInitialized()) {
             $handler = self::getInstance();
             $handler->acl = (new BoardAclCache())->getFreshData();
             $handler->permissions = [];
+            $handler->globalPermissions = [];
         }
     }
 }

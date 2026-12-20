@@ -205,6 +205,7 @@ class ThreadAction extends AbstractDatabaseObjectAction implements IVisitableObj
         }
 
         parent::update();
+        ThreadEditor::resetUnreadCounters();
 
         foreach ($this->getObjects() as $thread) {
             $thread = new Thread($thread->threadID);
@@ -761,33 +762,45 @@ class ThreadAction extends AbstractDatabaseObjectAction implements IVisitableObj
             $this->readObjects();
         }
 
-        $visitTime = $this->parameters['visitTime'] ?? TIME_NOW;
-        foreach ($this->getObjects() as $thread) {
-            VisitTracker::getInstance()->trackObjectVisit(ThreadVisitHandler::THREAD_OBJECT_TYPE, $thread->threadID, $visitTime);
+        $threadIDs = \array_column($this->getObjects(), 'threadID');
+        if ($threadIDs === []) {
+            return;
         }
 
-        ThreadEditor::resetUnreadCounters();
+        $visitTime = \min(TIME_NOW, (int)($this->parameters['visitTime'] ?? TIME_NOW));
+        ThreadVisitHandler::getInstance()->trackThreadVisits($threadIDs, WCF::getUser()->userID, $visitTime);
 
         // confirm notifications about the read threads
-        $threadIDs = \array_keys($this->getObjects());
-        if ($threadIDs !== []) {
-            $conditions = new PreparedStatementConditionBuilder();
-            $conditions->add('threadID IN (?)', [$threadIDs]);
-            $conditions->add('time <= ?', [$visitTime]);
-            $sql = "SELECT postID FROM forum1_post " . $conditions;
-            $statement = WCF::getDB()->prepare($sql);
-            $statement->execute($conditions->getParameters());
-            $postIDs = $statement->fetchAll(\PDO::FETCH_COLUMN);
-            if ($postIDs !== []) {
-                foreach (['post', 'thread', 'mention', 'quote'] as $eventName) {
-                    UserNotificationHandler::getInstance()->markAsConfirmed(
-                        $eventName,
-                        PostNotificationHandler::OBJECT_TYPE,
-                        [WCF::getUser()->userID],
-                        $postIDs
-                    );
-                }
+        $handler = UserNotificationHandler::getInstance();
+        $events = $handler->getEvents(PostNotificationHandler::OBJECT_TYPE);
+        $eventIDs = [];
+        foreach (['post', 'thread', 'mention', 'quote'] as $name) {
+            if (isset($events[$name])) {
+                $eventIDs[] = $events[$name]->eventID;
             }
+        }
+        if ($eventIDs === []) {
+            return;
+        }
+
+        $conditions = new PreparedStatementConditionBuilder();
+        $conditions->add('notification.userID = ?', [WCF::getUser()->userID]);
+        $conditions->add('notification.confirmTime = ?', [0]);
+        $conditions->add('notification.eventID IN (?)', [$eventIDs]);
+        $conditions->add('post.threadID IN (?)', [$threadIDs]);
+        $conditions->add('post.time <= ?', [$visitTime]);
+        $sql = "SELECT      notification.notificationID
+                FROM        wcf1_user_notification notification
+                INNER JOIN  forum1_post post
+                ON          post.postID = notification.objectID
+                " . $conditions;
+        $statement = WCF::getDB()->prepare($sql);
+        $statement->execute($conditions->getParameters());
+        $notificationIDs = $statement->fetchAll(\PDO::FETCH_COLUMN);
+        if ($notificationIDs !== []) {
+            $handler->markAsConfirmedByIDs($notificationIDs);
+            // Core invalidates persistent storage but keeps the in-memory count.
+            $handler->getNotificationCount(true);
         }
     }
 
@@ -796,19 +809,6 @@ class ThreadAction extends AbstractDatabaseObjectAction implements IVisitableObj
      */
     public static function markAllAsRead(?Board $board = null): void
     {
-        if (!WCF::getUser()->userID) {
-            return;
-        }
-
-        if ($board === null) {
-            VisitTracker::getInstance()->trackTypeVisit(ThreadVisitHandler::THREAD_OBJECT_TYPE);
-        } else {
-            foreach ($board->getAllChildIDs() as $boardID) {
-                VisitTracker::getInstance()->trackObjectVisit(ThreadVisitHandler::BOARD_OBJECT_TYPE, $boardID);
-            }
-        }
-
-        ThreadVisitHandler::getInstance()->reset();
-        ThreadEditor::resetUnreadCounters();
+        ThreadVisitHandler::getInstance()->markAllAsRead($board);
     }
 }
