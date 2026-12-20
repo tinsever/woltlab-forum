@@ -25,7 +25,7 @@ import sys
 
 path = Path(sys.argv[1]) / 'package.xml'
 xml = path.read_text()
-xml = xml.replace('<version>6.2.7</version>', '<version>6.2.8 dev 3</version>')
+xml = xml.replace('<version>6.2.7</version>', '<version>6.2.8 dev 4</version>')
 # Include the object type and language instructions when updating older versions.
 xml = xml.replace('type="update" fromversion="6.2.6"', 'type="update" fromversion="6.2.*"')
 xml = xml.replace('<instruction type="file">files_update.tar</instruction>',
@@ -40,7 +40,7 @@ cp "$SRC/LICENSE" "$STAGE/LICENSE"
 cp "$STAGE/files.tar" "$STAGE/files_update.tar"
 cp "$ROOT/patches/woltlab-importer-compatibility.patch" "$STAGE/"
 cat > "$STAGE/SOURCE.txt" <<EOF
-WoltLab Suite Core: Importer 6.2.7, locally patched as 6.2.8 dev 3.
+WoltLab Suite Core: Importer 6.2.7, locally patched as 6.2.8 dev 4.
 Source: https://github.com/WoltLab/com.woltlab.wcf.exporter/tree/6.2.7
 Commit: $COMMIT
 License: GNU LGPL 2.1; see LICENSE.
@@ -50,6 +50,9 @@ settings, imports reaction types, and fixes group translations. Before
 attachments are imported, the next free attachment ID of the target is moved
 above all source IDs, so a taken ID no longer shifts every later attachment
 and its embedded references. See the patch.
+Modified on 2026-12-20: For WCF 6.1 and later, WBB4xExporter also passes
+post attachments without a file ID or file record to the importer. This keeps
+pagination consistent and prevents links to unrelated target attachments.
 package.xml declares the local patch version and a complete update path.
 files_update.tar contains the full files tree.
 EOF

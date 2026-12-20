@@ -8,6 +8,9 @@ Plenum 1.0.0 Beta 2 or newer together with the patched importer below.
 - Back up both systems.
 - After a failed attempt, restore the target to its pre-import state before you
   start again. Boards and posts that were already imported are not deduplicated.
+- If an attachment file is missing and its ID is already in use, Plenum marks
+  the embedded file as unavailable. Copying the file later cannot restore that
+  reference. Recover the source file and repeat the import from the backup.
 
 ## Running the import
 
@@ -44,14 +47,16 @@ groups.
 ```
 
 This fetches the official LGPL importer 6.2.7 and builds
-`build/packages/com.woltlab.wcf.exporter.tar` (local version 6.2.8 dev 3). It
+`build/packages/com.woltlab.wcf.exporter.tar` (local version 6.2.8 dev 4). It
 needs Core 6.2.7 or newer within 6.2. The patch:
 
 - fixes label imports and keeps label settings
-- keeps silent subscriptions
+- keeps silent subscriptions and ignored threads
 - imports reaction types and fixes group translations
 - keeps attachment IDs from shifting when the target already has attachments,
   so embedded images keep pointing at the right attachment
+- also processes post attachments from Core 6.1 and later when the file ID
+  or the file record is missing
 
 The build also produces `WBB4xExporter.class.php`. Copy it over
 `lib/system/exporter/` in the target Core to resume an interrupted import.

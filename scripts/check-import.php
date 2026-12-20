@@ -22,6 +22,9 @@ $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 require $core . '/global.php';
 require $core . '/config.inc.php';
 
+use forum\system\importer\PostAttachmentImporter;
+use forum\system\thread\ThreadStatusHandler;
+use wcf\system\html\input\HtmlInputProcessor;
 use \wcf\system\WCF;
 use \wcf\system\importer\ImportHandler;
 use \wcf\data\object\type\ObjectTypeCache;
@@ -161,17 +164,25 @@ try {
         insertRow($pdo, 'wbb7_thread', ['threadID' => $id, 'boardID' => 2, 'topic' => $topic, 'userID' => 1, 'username' => 'ImportAlice52', 'languageID' => 7, 'time' => 1600000000, 'lastPostTime' => 1600000300, 'hasLabels' => $id === 1 ? 1 : 0, 'isAnnouncement' => $id === 2 ? 1 : 0, 'isDeleted' => $id === 3 ? 1 : 0, 'movedThreadID' => $id === 4 ? 1 : null]);
     }
     insertRow($pdo, 'wbb7_thread_announcement', ['threadID' => 2, 'boardID' => 3]);
+    $example = "[attach='3'][/attach]";
+    $guestMessage = '<p>Gastbeitrag [attach]3[/attach] [attach]8[/attach] [attach=3]2[/attach] '
+        . '<woltlab-metacode data-name="attach">3</woltlab-metacode> '
+        . '<woltlab-metacode data-name="attach" data-attributes="!invalid!">3</woltlab-metacode> '
+        . '<woltlab-metacode data-name="attach" data-attributes="' . base64_encode('[3.0]') . '"></woltlab-metacode> '
+        . '<woltlab-metacode data-name="attach" data-attributes="' . base64_encode('[3e0]') . '"></woltlab-metacode> '
+        . '<img class="woltlabAttachment" data-attachment-id="3" src="/missing">'
+        . "<kbd>{$example}</kbd> <code>{$example}</code></p><pre>{$example}</pre>";
     foreach ([
         [1, 1, 1, '<p>Übernommener Beitrag mit <strong>Formatierung</strong> [attach]1[/attach]</p>', 0, 0],
         [2, 1, 2, '<p>Antwort von Bob</p>', 0, 0],
-        [3, 1, null, '[b]Gastbeitrag[/b]', 0, 0],
+        [3, 1, null, $guestMessage, 0, 0],
         [4, 1, 1, '<p>Moderierter Beitrag</p>', 1, 0],
         [5, 1, 1, '<p>Gelöschter Beitrag</p>', 0, 1],
-        [6, 2, 1, '<p>Ankündigungstext</p>', 0, 0],
+        [6, 2, 1, '[b]Ankündigungstext[/b]', 0, 0],
         [7, 3, 1, '<p>Text im gelöschten Thema</p>', 0, 0],
         [1001, 201, 101, '<p>Beitrag nach einer ID-Lücke</p>', 0, 0],
     ] as [$id, $thread, $user, $message, $disabled, $deleted]) {
-        insertRow($pdo, 'wbb7_post', ['postID' => $id, 'threadID' => $thread, 'userID' => $user, 'username' => [1 => 'ImportAlice52', 2 => 'ImportBob52', 101 => 'ImportSparse52'][$user ?? 0] ?? 'Gast', 'message' => $message, 'enableHtml' => $id === 3 ? 0 : 1, 'time' => 1600000000 + $id * 10, 'isDisabled' => $disabled, 'isDeleted' => $deleted, 'editorID' => $id === 2 ? 1 : null, 'editor' => $id === 2 ? 'ImportAlice52' : '', 'editCount' => $id === 2 ? 1 : 0, 'lastEditTime' => $id === 2 ? 1600000400 : 0]);
+        insertRow($pdo, 'wbb7_post', ['postID' => $id, 'threadID' => $thread, 'userID' => $user, 'username' => [1 => 'ImportAlice52', 2 => 'ImportBob52', 101 => 'ImportSparse52'][$user ?? 0] ?? 'Gast', 'message' => $message, 'enableHtml' => $id === 6 ? 0 : 1, 'time' => 1600000000 + $id * 10, 'isDisabled' => $disabled, 'isDeleted' => $deleted, 'editorID' => $id === 2 ? 1 : null, 'editor' => $id === 2 ? 'ImportAlice52' : '', 'editCount' => $id === 2 ? 1 : 0, 'lastEditTime' => $id === 2 ? 1600000400 : 0]);
     }
 
     insertRow($pdo, 'wcf7_label_group', ['groupID' => 1, 'groupName' => 'Status', 'forceSelection' => 1]);
@@ -203,7 +214,30 @@ try {
     file_put_contents($sourcePath . '/attachments/' . substr($hash, 0, 2) . '/1-' . $hash . '.bin', $contents);
     insertRow($pdo, 'wcf7_attachment', ['attachmentID' => 1, 'objectTypeID' => $objectTypes['com.woltlab.wcf.attachment.objectType'], 'objectID' => 1, 'userID' => 1, 'filename' => 'anhang.txt', 'fileHash' => $hash]);
     $attachmentType = ObjectTypeCache::getInstance()->getObjectTypeIDByName('com.woltlab.wcf.attachment.objectType', 'com.tinsever.forum.post');
-    $existingAttachment = \wcf\data\attachment\AttachmentEditor::create(['attachmentID' => 1, 'objectTypeID' => $attachmentType, 'objectID' => 1, 'filename' => 'existing.txt', 'fileHash' => sha1('existing')]);
+    foreach ([1, 2, 3] as $id) {
+        $existingAttachment = \wcf\data\attachment\AttachmentEditor::create([
+            'attachmentID' => $id,
+            'objectTypeID' => $attachmentType,
+            'objectID' => 1,
+            'filename' => "existing-{$id}.txt",
+            'fileHash' => sha1("existing {$id}"),
+        ]);
+        $path = $existingAttachment->getLocation();
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path), 0777, true);
+        }
+        file_put_contents($path, "existing {$id}");
+    }
+    // Both source files are missing. Only ID 3 is taken in the target.
+    foreach ([3, 8] as $id) {
+        insertRow($pdo, 'wcf7_attachment', [
+            'attachmentID' => $id,
+            'objectTypeID' => $objectTypes['com.woltlab.wcf.attachment.objectType'],
+            'objectID' => 3,
+            'filename' => "missing-{$id}.txt",
+            'fileHash' => sha1("missing {$id}"),
+        ]);
+    }
     $image = imagecreatetruecolor(64, 64);
     ob_start();
     imagepng($image);
@@ -216,10 +250,8 @@ try {
     mkdir($sourcePath . '/attachments/' . substr($avatarHash, 0, 2), 0777, true);
     file_put_contents($sourcePath . '/attachments/' . substr($avatarHash, 0, 2) . '/2-' . $avatarHash . '.bin', $avatarData);
     insertRow($pdo, 'wcf7_attachment', ['attachmentID' => 2, 'objectTypeID' => $objectTypes['com.woltlab.wcf.attachment.objectType'], 'objectID' => 2, 'userID' => 2, 'filename' => 'bild.png', 'fileHash' => $avatarHash]);
-    // Post 1 embeds three attachments. The colliding target attachment 1 used
-    // to push the following IDs into the range of later source attachments.
-    $extraImages = [];
-    foreach ([3 => ['foto.jpg', 'imagejpeg', 40], 4 => ['animation.gif', 'imagegif', 24]] as $id => [$name, $writer, $size]) {
+    // Two collisions precede free IDs. In particular, replacing 1 must not change 10.
+    foreach ([10 => ['foto.jpg', 'imagejpeg', 40], 4 => ['animation.gif', 'imagegif', 24]] as $id => [$name, $writer, $size]) {
         $picture = imagecreatetruecolor($size, $size);
         imagefill($picture, 0, 0, imagecolorallocate($picture, 10 * $id, 120, 200));
         ob_start();
@@ -229,9 +261,13 @@ try {
         @mkdir($sourcePath . '/attachments/' . substr($pictureHash, 0, 2), 0777, true);
         file_put_contents($sourcePath . '/attachments/' . substr($pictureHash, 0, 2) . '/' . $id . '-' . $pictureHash . '.bin', $bytes);
         insertRow($pdo, 'wcf7_attachment', ['attachmentID' => $id, 'objectTypeID' => $objectTypes['com.woltlab.wcf.attachment.objectType'], 'objectID' => 1, 'userID' => 1, 'filename' => $name, 'fileHash' => $pictureHash, 'showOrder' => $id]);
-        $extraImages[$name] = $size;
     }
-    $pdo->prepare('UPDATE wbb7_post SET message = ? WHERE postID = 1')->execute(['<p>Übernommener Beitrag mit <strong>Formatierung</strong> [attach]1[/attach] [attach]3[/attach] <woltlab-metacode data-name="attach" data-attributes="' . base64_encode(json_encode([4, 'none', true])) . '"></woltlab-metacode> <woltlab-metacode data-name="attach" data-attributes="' . base64_encode(json_encode([1, 'none', false])) . '"></woltlab-metacode></p>']);
+    $pdo->prepare('UPDATE wbb7_post SET message = ? WHERE postID = 1')->execute([
+        '<p>Übernommener Beitrag mit <strong>Formatierung</strong> [attach]1[/attach] [attach]10[/attach] '
+        . "[attach='1','none','true'][/attach] "
+        . '<woltlab-metacode data-name="attach" data-attributes="' . base64_encode(json_encode([4, 'none', true])) . '"></woltlab-metacode> '
+        . '<woltlab-metacode data-name="attach" data-attributes="' . base64_encode(json_encode(['1', 'none', false])) . '"></woltlab-metacode></p>',
+    ]);
     $jpegAvatar = imagecreatetruecolor(48, 48);
     ob_start();
     imagejpeg($jpegAvatar);
@@ -241,7 +277,9 @@ try {
     file_put_contents($sourcePath . '/images/avatars/' . substr($jpegAvatarHash, 0, 2) . '/2-' . $jpegAvatarHash . '.jpg', $jpegAvatarData);
     insertRow($pdo, 'wcf7_user_avatar', ['avatarID' => 2, 'userID' => 2, 'avatarName' => 'avatar.jpg', 'fileHash' => $jpegAvatarHash, 'avatarExtension' => 'jpg']);
     $pdo->exec('UPDATE wcf7_user SET avatarID = 2 WHERE userID = 2');
-    $pdo->prepare('UPDATE wbb7_post SET message = ? WHERE postID = 2')->execute(['<p>Antwort von Bob <woltlab-metacode data-name="attach" data-attributes="' . base64_encode(json_encode([2])) . '"></woltlab-metacode></p>']);
+    $pdo->prepare('UPDATE wbb7_post SET message = ? WHERE postID = 2')->execute([
+        '<p>Antwort von Bob <woltlab-metacode data-attributes="' . base64_encode(json_encode([2])) . '" data-name="attach"></woltlab-metacode></p>',
+    ]);
 
     $sourceChecksums = $pdo->query('CHECKSUM TABLE wcf7_user, wcf7_label, wbb7_board, wbb7_thread, wbb7_post, wcf7_attachment')->fetchAll(PDO::FETCH_ASSOC);
     WCF::getSession()->changeUser(new \wcf\data\user\User(1));
@@ -255,6 +293,27 @@ try {
     foreach ($exporter->getQueue() as $type) {
         runWorker(\wcf\system\worker\ImportWorker::class, ['objectType' => $type]);
     }
+    $guestPostID = ImportHandler::getInstance()->getNewID('com.woltlab.wbb.post', 3);
+    $importedMessage = targetRow('forum1_post', 'postID', $guestPostID)['message'];
+    check(
+        str_contains($importedMessage, '[attach]0[/attach] [attach]8[/attach]'),
+        'Only the missing file with a colliding ID loses its reference to a foreign attachment'
+    );
+    // Verify what Core will actually register, including its fallback to the tag body.
+    $processor = new HtmlInputProcessor();
+    foreach ([0 => $importedMessage, 70 => PostAttachmentImporter::replaceAttachmentID($guestMessage, 3, 70)] as $id => $markup) {
+        $processor->reprocess($markup, forum\data\post\Post::OBJECT_TYPE, $guestPostID);
+        $ids = array_map('intval', array_column($processor->getEmbeddedContent()['attach'] ?? [], 0));
+        check($ids === [$id, 8, $id, $id, $id, $id, $id, $id], "Core resolves all remapped references to {$id}: " . json_encode($ids));
+        check(substr_count($processor->getHtml(), $example) === 3, 'HTML code samples keep their literal attachment IDs');
+    }
+    $legacy = "<kbd>{$example}</kbd> [code]{$example}[/code] [tt]{$example}[/tt] [attach]30[/attach]";
+    $processor->process(PostAttachmentImporter::replaceAttachmentID($legacy, 3, 70, false), forum\data\post\Post::OBJECT_TYPE, $guestPostID, true);
+    check(
+        array_map('intval', array_column($processor->getEmbeddedContent()['attach'] ?? [], 0)) === [70, 30]
+            && substr_count($processor->getHtml(), $example) === 2,
+        'Legacy posts treat HTML as text and protect only BBCode source blocks'
+    );
     // Browser workers run in separate requests; refresh the process-local group cache.
     (new ReflectionProperty(\wcf\data\user\group\UserGroup::class, 'cache'))->setValue(null, \wcf\system\cache\builder\UserGroupCacheBuilder::getInstance()->rebuild([]));
     foreach ([\wcf\system\worker\LikeRebuildDataWorker::class, forum\system\worker\PostRebuildDataWorker::class, forum\system\worker\ThreadRebuildDataWorker::class, forum\system\worker\BoardRebuildDataWorker::class, forum\system\worker\UserPostCounterRebuildDataWorker::class, forum\system\worker\PostSearchIndexRebuildDataWorker::class] as $class) {
@@ -303,6 +362,7 @@ try {
     $statement = $db->prepare('SELECT * FROM forum1_thread_user_status WHERE threadID = ? AND userID = ?');
     $statement->execute([$thread1, $user1]);
     check((int)$statement->fetchArray()['enableNotification'] === 0, 'Subscription without notifications stays silent');
+    check(ThreadStatusHandler::getSubscribers($thread1) === [$user2], 'Only the subscriber with notifications enabled is notified');
     $statement = $db->prepare('SELECT * FROM wcf1_like WHERE objectTypeID = ? AND objectID = ? AND userID = ?');
     $statement->execute([ObjectTypeCache::getInstance()->getObjectTypeIDByName('com.woltlab.wcf.like.likeableObject', 'com.tinsever.forum.likeablePost'), $post1, $user2]);
     $reaction = $statement->fetchArray();
@@ -333,6 +393,13 @@ try {
     $statement->execute([$labelGroup['groupID'], ObjectTypeCache::getInstance()->getObjectTypeIDByName('com.woltlab.wcf.label.objectType', 'com.tinsever.forum.board'), $board2]);
     check((int)$statement->fetchSingleColumn() === 1, 'Label group assigned to the imported board');
     $announcementID = $mapping->getNewID('com.woltlab.wbb.thread', 2);
+    // WBB 5.5+ passes the thread status directly instead of the 5.2 watch flag.
+    $watchImporter = $mapping->getImporter('com.woltlab.wbb.watchedThread');
+    foreach ([1 => 'ignored', 2 => 'ignoring'] as $oldUserID => $status) {
+        $watchImporter->import(0, ['objectID' => 2, 'userID' => $oldUserID, 'status' => $status]);
+    }
+    check(ThreadStatusHandler::filterIgnoredUserIDs([$user1, $user2], $announcementID) === [], 'Ignored threads stay ignored after import');
+    check(ThreadStatusHandler::getSubscribers($announcementID) === [], 'Ignored threads do not become subscriptions');
     $statement = $db->prepare('SELECT COUNT(*) FROM forum1_thread_announcement WHERE threadID = ? AND boardID = ?');
     $statement->execute([$announcementID, $mapping->getNewID('com.woltlab.wbb.board', 3)]);
     check((int)$statement->fetchSingleColumn() === 1, 'Announcement assigned to an additional imported board');
@@ -361,8 +428,8 @@ try {
     check($statement->fetchSingleColumn() === 'Übernommenes Team', 'Translated group name is not overwritten by its description');
     $statement->execute([$group['groupDescription'], \wcf\system\language\LanguageFactory::getInstance()->getLanguageByCode('de')->languageID]);
     check($statement->fetchSingleColumn() === 'Beschreibung des Teams', 'Group description translation is preserved');
-    // Every embedded reference of post 1 points to its own attachment, each one once.
-    $embeddedFilenames = static function () use ($db, $post1): array {
+    // Repeated references must still point to the original attachment in message order.
+    $embeddedFilenames = static function () use ($post1): array {
         $message = targetRow('forum1_post', 'postID', $post1)['message'];
         $document = new DOMDocument();
         @$document->loadHTML('<?xml encoding="UTF-8">' . $message);
@@ -374,20 +441,42 @@ try {
         }
         return $names;
     };
-    // in the order of the message: [attach]1, [attach]3, metacode 4, metacode 1
-    $expectedNames = ['anhang.txt', 'foto.jpg', 'animation.gif', 'anhang.txt'];
+    $expectedNames = ['anhang.txt', 'foto.jpg', 'anhang.txt', 'animation.gif', 'anhang.txt'];
+    $replaced = PostAttachmentImporter::replaceAttachmentID("[attach]10[/attach] [attach=1,'left'][/attach] [attach]1[/attach]", 1, 70);
     check(
-        forum\system\importer\PostAttachmentImporter::replaceAttachmentID('[attach]10[/attach] [attach=1,"left"][/attach] [attach]1[/attach]', 1, 70)
-            === '[attach]10[/attach] [attach=70,"left"][/attach] [attach]70[/attach]',
-        'Only the exact attachment ID is replaced'
+        $replaced === "[attach]10[/attach] [attach=70,'left'][/attach] [attach]70[/attach]",
+        "Only the exact attachment ID is replaced: {$replaced}"
+    );
+    // Both spans exceed the default PCRE backtracking limit for a lazy dot.
+    $long = str_repeat('x', 1_050_000);
+    $code = "[code]{$long}[attach=1][/attach][/code]";
+    check(
+        PostAttachmentImporter::replaceAttachmentID("{$code}[attach=1]{$long}[/attach][attach=1]", 1, 70, false)
+            === "{$code}[attach=70]{$long}[/attach][attach=1]",
+        'Long code samples, long attachment contents and an unclosed tag survive the import'
+    );
+    unset($code, $long);
+    $untouched = '[attach=10][/attach] [attach=1x][/attach] [attach=1,invalid][/attach] '
+        . '<woltlab-metacode data-name="wsm" data-attributes="' . base64_encode('[1]') . '"></woltlab-metacode>';
+    $attachTag = static fn (string $encoded): string => '<woltlab-metacode data-name="attach" data-attributes="' . $encoded . '"></woltlab-metacode>';
+    $untouched .= $attachTag('!invalid!');
+    foreach (['{', 'null', '1', '["1x"]', '[[1]]', '[1.5]', '[true]', '[10]'] as $value) {
+        $untouched .= $attachTag(base64_encode($value));
+    }
+    check(
+        PostAttachmentImporter::replaceAttachmentID($untouched . $attachTag(base64_encode('[1,"left",200]')), 1, 70)
+            === $untouched . $attachTag(base64_encode('[70,"left",200]')),
+        'Malformed or unrelated references are left intact without interrupting the import'
     );
     check($embeddedFilenames() === $expectedNames, 'Embedded attachments of post 1 keep their own reference in order: ' . implode(', ', $embeddedFilenames()));
     $statement = $db->prepare('SELECT filename, attachmentID FROM wcf1_attachment WHERE objectID IN (?, ?) AND objectTypeID = ?');
     $statement->execute([$post1, $post2, $attachmentType]);
     $importedIDs = array_map('intval', $statement->fetchMap('filename', 'attachmentID'));
     $sourceMax = (int)$pdo->query('SELECT MAX(attachmentID) FROM wcf7_attachment')->fetchColumn();
-    check(($importedIDs['bild.png'] ?? 0) === 2 && ($importedIDs['foto.jpg'] ?? 0) === 3 && ($importedIDs['animation.gif'] ?? 0) === 4, 'Free attachment IDs are kept: ' . json_encode($importedIDs));
-    check(($importedIDs['anhang.txt'] ?? 0) > $sourceMax, 'The colliding attachment gets an ID above all source IDs');
+    check(($importedIDs['foto.jpg'] ?? 0) === 10 && ($importedIDs['animation.gif'] ?? 0) === 4, 'Free attachment IDs are kept: ' . json_encode($importedIDs));
+    foreach (['anhang.txt', 'bild.png'] as $name) {
+        check(($importedIDs[$name] ?? 0) > $sourceMax, "The colliding attachment {$name} gets an ID above all source IDs");
+    }
     $jpegAvatarFile = targetRow('wcf1_user', 'userID', $user2)['avatarFileID'] ?? 0;
     check((int)$jpegAvatarFile > 0, 'JPEG avatar imported');
 
@@ -407,10 +496,31 @@ try {
         check($file->fileID && is_file($file->getPathname()), "File of attachment {$attachmentID} exists after the rebuild");
     }
     check($embeddedFilenames() === $expectedNames, 'Embedded references still resolve after the rebuild');
+    $guestPost = new forum\data\post\Post($guestPostID);
+    check(!$guestPost->attachments && !$guestPost->hasEmbeddedObjects, 'No foreign attachment was registered for the guest post');
+    $guestHtml = $guestPost->getFormattedMessage();
+    check(
+        str_contains($guestHtml, 'Gastbeitrag')
+            && substr_count($guestHtml, 'class="contentNotVisible"') === 8
+            && !str_contains($guestHtml, 'file-download')
+            && !str_contains($guestHtml, 'existing-'),
+        'Missing files do not render as download links to existing attachments'
+    );
+    foreach ([1, 2, 3] as $id) {
+        $existing = targetRow('wcf1_attachment', 'attachmentID', $id);
+        $file = new \wcf\data\file\File($existing['fileID'] ?? 0);
+        check(
+            (int)($existing['objectID'] ?? 0) === 1 && $file->fileID && file_get_contents($file->getPathname()) === "existing {$id}",
+            "Existing target attachment {$id} remains intact"
+        );
+    }
     foreach ([$user1, $user2] as $userID) {
         $avatarFile = new \wcf\data\file\File((int)targetRow('wcf1_user', 'userID', $userID)['avatarFileID']);
         check($avatarFile->fileID && is_file($avatarFile->getPathname()), "Avatar of user {$userID} exists after the file rebuild ({$avatarFile->filename})");
     }
+
+    require __DIR__ . '/tests/import-files.php';
+    checkImportFiles($pdo);
 
     check($pdo->query('CHECKSUM TABLE wcf7_user, wcf7_label, wbb7_board, wbb7_thread, wbb7_post, wcf7_attachment')->fetchAll(PDO::FETCH_ASSOC) === $sourceChecksums, 'Source database is unchanged');
     echo $failures ? count($failures) . " content checks failed.\n" : $checks . " content checks passed.\n";

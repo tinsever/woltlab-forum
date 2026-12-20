@@ -2,6 +2,7 @@
 
 namespace forum\system\importer;
 
+use forum\system\thread\ThreadStatusHandler;
 use wcf\system\importer\AbstractImporter;
 use wcf\system\WCF;
 
@@ -23,7 +24,10 @@ final class WatchedThreadImporter extends AbstractImporter
             return 0;
         }
 
-        $status = ($data['status'] ?? '') === 'ignored' ? 'ignored' : 'watching';
+        $status = match ($data['status'] ?? null) {
+            'ignored', ThreadStatusHandler::STATUS_IGNORING => ThreadStatusHandler::STATUS_IGNORING,
+            default => ThreadStatusHandler::STATUS_WATCHING,
+        };
 
         $sql = "INSERT IGNORE INTO  forum1_thread_user_status
                                     (threadID, userID, status, enableNotification)

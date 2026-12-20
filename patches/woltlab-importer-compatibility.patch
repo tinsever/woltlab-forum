@@ -4,8 +4,8 @@
   * @author  Marcel Werk
   * @copyright   2001-2019 WoltLab GmbH
   * @license GNU Lesser General Public License <http://opensource.org/licenses/lgpl-license.php>
-+ * Modified 2026-10-24: compatibility for com.tinsever.forum labels,
-+ * board assignments, subscriptions, reaction types and group translations.
++ * Modified 2026-10-24 for com.tinsever.forum labels, board assignments, subscriptions, reactions and group translations.
++ * Modified 2026-12-20 to forward post attachments with missing files to the importer.
   */
  final class WBB4xExporter extends AbstractExporter
  {
@@ -198,3 +198,37 @@
       * Exports the attachments stored using the upload pipeline starting with
       * WoltLab Suite 6.1.
       *
+@@ -4578,11 +4683,14 @@
+      */
+     private function exportAttachmentsFromFiles(string $objectType, string $importer, int $offset, int $limit): void
+     {
++        // Page through the same post attachments as countPostAttachments(), including missing files.
++        $isPost = $objectType === 'com.woltlab.wbb.post';
++        $fileCondition = $isPost ? '' : 'AND fileID IS NOT NULL';
+         $sql = "SELECT      attachmentID, objectID, userID, downloads, lastDownloadTime, uploadTime, showOrder, fileID
+                 FROM        wcf" . $this->dbNo . "_attachment
+                 WHERE       objectTypeID = ?
+                         AND objectID IS NOT NULL
+-                        AND fileID IS NOT NULL
++                        {$fileCondition}
+                 ORDER BY    attachmentID";
+         $statement = $this->database->prepareUnmanaged($sql, $limit, $offset);
+         $statement->execute([
+@@ -4610,5 +4718,16 @@
+         foreach ($attachments as $attachment) {
+-            $file = $files[$attachment['fileID']] ?? null;
++            $file = $attachment['fileID'] === null ? null : ($files[$attachment['fileID']] ?? null);
+             if ($file === null) {
++                if ($isPost) {
++                    // Let PostAttachmentImporter handle collisions as it does for unreadable files.
++                    ImportHandler::getInstance()
++                        ->getImporter($importer)
++                        ->import(
++                            $attachment['attachmentID'],
++                            ['objectID' => $attachment['objectID']],
++                            ['fileLocation' => '']
++                        );
++                }
++
+                 continue;
+             }
