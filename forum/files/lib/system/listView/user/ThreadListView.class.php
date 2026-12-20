@@ -101,7 +101,7 @@ final class ThreadListView extends AbstractListView
             $this->setBulkInteractionProvider(new ThreadBulkInteractions());
         }
 
-        $this->setCssClassName('forumThreadList');
+        $this->setCssClassName($this->filter === 'unread' ? 'forumThreadList forumUnreadThreadList' : 'forumThreadList');
         $this->setContainerCssClassName('forumThreadList__container');
         $this->setMarkAsReadEndpoint('forum/threads/%s/mark-as-read');
     }

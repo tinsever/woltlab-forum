@@ -67,6 +67,7 @@ return static function (): void {
             $event->register(new \forum\system\endpoint\controller\forum\threads\EnableThread());
             $event->register(new \forum\system\endpoint\controller\forum\threads\GetThreadContentHeaderTitle());
             $event->register(new \forum\system\endpoint\controller\forum\threads\GetThreadPopover());
+            $event->register(new \forum\system\endpoint\controller\forum\threads\GetUnreadThreadBadges());
             $event->register(new \forum\system\endpoint\controller\forum\threads\MarkThreadAsDone());
             $event->register(new \forum\system\endpoint\controller\forum\threads\MarkThreadAsRead());
             $event->register(new \forum\system\endpoint\controller\forum\threads\MarkThreadAsUndone());

@@ -3,7 +3,7 @@
  *
  * @license GNU Lesser General Public License <http://opensource.org/licenses/lgpl-license.php>
  */
-define(["require", "exports", "WoltLabSuite/Core/LazyLoader", "WoltLabSuite/Core/Ajax/Backend"], function (require, exports, LazyLoader_1, Backend_1) {
+define(["require", "exports", "WoltLabSuite/Core/LazyLoader", "WoltLabSuite/Core/Ajax/Backend", "Forum/Ui/UnreadBadges"], function (require, exports, LazyLoader_1, Backend_1, UnreadBadges_1) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.setup = setup;
@@ -95,6 +95,7 @@ define(["require", "exports", "WoltLabSuite/Core/LazyLoader", "WoltLabSuite/Core
     }
 
     function setup() {
+        (0, UnreadBadges_1.setup)();
         setupThreadListSorting();
         setupMembersTable();
         setupPopover(".forumThreadLink", "com.tinsever.forum.thread", "threads");

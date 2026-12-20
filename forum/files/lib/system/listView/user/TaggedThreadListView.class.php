@@ -2,7 +2,6 @@
 
 namespace forum\system\listView\user;
 
-use forum\data\board\BoardCache;
 use forum\data\thread\Thread;
 use forum\data\thread\ViewableThreadList;
 use wcf\data\DatabaseObjectList;
@@ -34,6 +33,7 @@ final class TaggedThreadListView extends AbstractListView
         $this->setDefaultSortOrder('DESC');
         $this->setItemsPerPage(\FORUM_THREADS_PER_PAGE);
         $this->setCssClassName('forumThreadList');
+        $this->setMarkAsReadEndpoint('forum/threads/%s/mark-as-read');
     }
 
     #[\Override]
